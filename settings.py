@@ -1,0 +1,109 @@
+"""Every option of the app. The settings window is built from this list, and saves to settings.json."""
+import json
+import os
+from pathlib import Path
+
+TITLE = "Sanfor RR Roulette"
+HERE = Path(__file__).resolve().parent
+DIGITS, SPINS = HERE / "digits", HERE / "spins"
+SETTINGS_FILE, OLD_CONFIG = HERE / "settings.json", HERE / "config.json"
+
+LANGUAGES = {"en": "English", "ru": "\u0420\u0443\u0441\u0441\u043a\u0438\u0439", "es": "Espa\u00f1ol", "pt": "Portugu\u00eas (BR)",
+             "de": "Deutsch", "fr": "Fran\u00e7ais", "ar": "\u0627\u0644\u0639\u0631\u0628\u064a\u0629"}
+ON_OFF = {True: "on", False: "off"}
+
+
+def percent(*values, zero="0%"):
+    return {v: f"{v}%" if v else zero for v in values}
+
+
+# key: (tab, name, what it does, {value: how it is shown}, recommended value)
+OPTIONS = {
+    "sides": ("Betting", "Sides to bet on", "Colour, odd/even, low/high. More sides = more chips lost to the house",
+              {0: "none", 1: "1", 2: "2", 3: "3"}, 1),
+    "side_share": ("Betting", "Chips on each side", "Share of your chips. Small bets keep you in the game longer",
+                   percent(1, 2, 3, 5, 10, 20), 1),
+    "dozen_share": ("Betting", "Chips on the dozen", "Wins 32% of the time and pays 2 to 1",
+                    percent(0, 1, 2, 3, 5, 10, zero="skip"), 0),
+    "numbers_share": ("Betting", "Chips on the numbers", "Split over 12 numbers. One of them hits 32% of the time",
+                      percent(0, 1, 2, 3, 5, 10, zero="skip"), 0),
+    "zero_share": ("Betting", "Chips on 0, every spin", "A fixed bet, whatever the method picks. Pays 35 to 1, hits 2.7% of the time",
+                   percent(0, 1, 2, 3, 5, zero="skip"), 0),
+    "loss_limit": ("Betting", "Stop when you lose", "The guide then says STOP and shows no more bets",
+                   percent(5, 10, 15, 20, 30, 50), 20),
+    "win_goal": ("Betting", "Leave when you win", "The guide then says it's time to leave",
+                 percent(5, 10, 15, 20, 30, 50, 100), 20),
+    "break_after": ("Betting", "Remind me to take a break", "Tired players break their own rules",
+                    {0: "never", 15: "15 min", 30: "30 min", 45: "45 min", 60: "60 min"}, 30),
+    "language": ("Window", "Language", "Table labels and numbers stay in English, like in the game",
+                 {"auto": "same as Windows", **LANGUAGES}, "auto"),
+    "place": ("Window", "Place on the screen", "Bottom left keeps the game's key hints and chips free",
+              {"bottom left": "bottom left", "bottom right": "bottom right", "top left": "top left", "top right": "top right"},
+              "bottom left"),
+    "opacity": ("Window", "How solid it is", "Lower lets you see the game through it",
+                percent(50, 60, 70, 75, 80, 85, 90, 95, 100), 85),
+    "guide": ("Window", "Betting guide", "The strip beside the window: how much to bet and when to stop", ON_OFF, True),
+    "screen": ("Reading", "Screen with the game", "Only matters if you have more than one monitor",
+               {1: "1", 2: "2", 3: "3", 4: "4"}, 1),
+    "chips": ("Reading", "Read my chips", "Needed for exact bet sizes, the loss limit and the win goal", ON_OFF, True),
+}
+# how the app bets until you change it
+START = {"sides": 3, "dozen_share": 1, "numbers_share": 2, "zero_share": 1}
+PLANS = {
+    "Play longest (recommended)": {"sides": 1, "side_share": 1, "dozen_share": 0, "numbers_share": 0},
+    "Balanced": {"sides": 3, "side_share": 1, "dozen_share": 1, "numbers_share": 2},
+    "One big bet": {"sides": 1, "side_share": 20, "dozen_share": 0, "numbers_share": 0, "loss_limit": 20, "win_goal": 20},
+}
+
+
+class Settings(dict):
+    """settings["opacity"] and so on. Anything missing or wrong in the file gets its normal value."""
+
+    def __init__(self, saved=None):
+        saved = saved if isinstance(saved, dict) else {}
+        super().__init__({key: START.get(key, option[4]) for key, option in OPTIONS.items()})
+        for key, option in OPTIONS.items():
+            value = saved.get(key)
+            if any(value == choice and type(value) is type(choice) for choice in option[3]):
+                self[key] = value
+        self["box"] = self.good_box(saved.get("box"))       # where the number shows. None = the normal place
+
+    @staticmethod
+    def good_box(box):
+        ok = (isinstance(box, list) and len(box) == 4 and all(type(v) in (int, float) and 0 <= v <= 1 for v in box)
+              and box[2] > 0 and box[3] > 0)
+        return box if ok else None
+
+    def step(self, key, by):
+        """The next or previous choice. Stays at the ends."""
+        choices = list(OPTIONS[key][3])
+        self[key] = choices[min(len(choices) - 1, max(0, choices.index(self[key]) + by))]
+
+    def shown(self, key):
+        return OPTIONS[key][3][self[key]]
+
+    def recommend(self):
+        self.update({key: option[4] for key, option in OPTIONS.items() if key not in ("screen", "language")})
+
+    def plan(self):
+        """The name of the ready-made plan these settings match, or None."""
+        return next((name for name, plan in PLANS.items() if all(self[k] == v for k, v in plan.items())), None)
+
+    def save(self):
+        """False if Windows blocks the file. The settings still work until the app closes."""
+        temp = SETTINGS_FILE.with_suffix(".tmp")
+        try:
+            temp.write_text(json.dumps(self, indent=1), encoding="utf-8")
+            os.replace(temp, SETTINGS_FILE)
+            return True
+        except OSError:
+            return False
+
+
+def load_settings():
+    for path in (SETTINGS_FILE, OLD_CONFIG):                # the old file only knew the box
+        try:
+            return Settings(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+    return Settings()
