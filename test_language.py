@@ -5,10 +5,17 @@ import unittest
 from unittest import mock
 
 import language
+import money
 import settings
 import settings_window
 from language import amount, t
 from methods import Learner
+
+
+def literals():
+    """Every piece of text in the code. A translation of anything else is left over from an older version."""
+    code = [p.read_text(encoding="utf-8") for p in settings.HERE.glob("*.py") if not p.name.startswith("test_")]
+    return {part.value for source in code for part in ast.walk(ast.parse(source)) if isinstance(part, ast.Constant) and isinstance(part.value, str)}
 
 
 def texts():
@@ -23,10 +30,11 @@ def texts():
                     if isinstance(part, ast.Constant) and isinstance(part.value, str) and len(part.value) > 1:
                         found.add(part.value)
     found |= {"You have", "Last spin", "Since opening", *Learner.METHODS, *Learner.ABOUT, *settings.PLANS, *settings_window.SettingsWindow.TABS}
-    found |= {"Spins read: {n} / one may beat luck", "Spins read: {n} / luck = {p}, all still luck", "Spins read: {n} / luck = {p}",
+    found |= {"Spins read: {n} / one may beat luck", "Spins read: {n} / all still luck", "Spins read: {n}",
               "Method: {name}", "Method: {name} {rate}", "Method: {name} {rate} (auto)"}
     found |= {"Only change it if spins aren't found", "Press the button about 5 seconds before the wheel shows the number",
               "Then drag a box on the picture, around the dark diamond above the wheel"}
+    found |= {*settings_window.GAME, *money.SYSTEMS, *money.SYSTEMS.values(), "strong", "unusual"}
     for words in settings_window.RULES:
         found |= set(words)
     for key, (_, name, why, choices, _) in settings.OPTIONS.items():
@@ -47,7 +55,7 @@ class Test(unittest.TestCase):
             language.use(code)
             self.assertEqual(language.now["code"], code)
             have = language.now["texts"]
-            self.assertEqual((wanted - have.keys(), have.keys() - wanted), (set(), set()), code)
+            self.assertEqual((wanted - have.keys(), have.keys() - wanted - literals()), (set(), set()), code)
             for english, text in have.items():
                 blanks = lambda s: sorted(re.findall(r"{\w+}", s))
                 self.assertEqual(blanks(english), blanks(text), (code, english))

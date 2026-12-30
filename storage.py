@@ -6,7 +6,7 @@ import sys
 from datetime import datetime
 
 from language import t
-from methods import Learner, facts
+from methods import facts
 from settings import SPINS
 
 LOG_FILE = SPINS / "spins.json"
@@ -171,14 +171,15 @@ class Log:
 
 # ---------- the record of every method ----------
 def load_record():
-    """{"spins": spins read in total, "methods": {name: [right bets, all bets]}, "recent": right bets per method, for the last spins}"""
+    """{"spins": spins read in total, "methods": {name: [right bets, all bets]}, 
+    "streak": {name: [points, right guesses on the last spin]}}"""
     try:
         record = json.loads(RECORD_FILE.read_text(encoding="utf-8"))
         loaded = {"spins": int(record["spins"]),
                   "methods": {name: [int(right), int(bets)] for name, (right, bets) in record["methods"].items()}}
-        recent = record.get("recent")           # missing in records from older versions
-        if isinstance(recent, list) and all(isinstance(row, list) and len(row) == len(Learner.METHODS) for row in recent):
-            loaded["recent"] = [[int(v) for v in row] for row in recent]
+        streak = record.get("streak")           # missing in records from older versions
+        if isinstance(streak, dict):
+            loaded["streak"] = {name: [int(total), int(right)] for name, (total, right) in streak.items()}
         return loaded
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {"spins": 0, "methods": {}}      # no record yet, or a broken file: start a new one

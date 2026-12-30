@@ -9,19 +9,20 @@ import cv2
 import numpy as np
 
 from language import amount, t, use
-from methods import BIAS_SPINS, DOZENS, PICKS, TREND, WARM_UP, Learner, bias, colour_of, facts, shares
-from money import Wallet, stakes
-from settings import TITLE
+from methods import BIAS_SPINS, DOZENS, GUESSES, ROWS, WARM_UP, Learner, bias, colour_of, facts, shares
+from money import Wallet, total
+from settings import EDITION, TITLE
 from settings_window import SettingsWindow
 from storage import delete_record, save_record
+from table import Overlay
 from vision import DIAMOND, EYE, ChipReader, SpinDetector, crop
 
 # In pixels. On a 1920x1080 screen the window sits just above the game's bottom bar, so the key hints stay free.
 # It covers the lower part of 1-18 and Even: their upper part can still be clicked.
 WIDTH, HEIGHT = 620, 246
 LEFT, BOTTOM = 4, 56   # distance from the edges of the main screen
-MENU_WIDTH, MENU_HEIGHT = 440, 202    # the list of methods, in two columns
-GUIDE_WIDTH, GUIDE_HEIGHT = 696, 41    # the betting guide, between the row of chips and the bottom bar
+MENU_WIDTH, MENU_ROW = 440, 22        # the list of methods, in two columns
+GUIDE_WIDTH, GUIDE_HEIGHT = 748, 41    # the betting guide, between the row of chips and the bottom bar
 
 
 class Window:
@@ -35,14 +36,14 @@ class Window:
             import ctypes
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
         self.tk, self.reader, self.log, self.stop, self.settings = tk, reader, log, stop, settings
-        self.inbox, self.small, self.learner, self.wallet = queue.Queue(), False, Learner(record=record), Wallet(settings)
+        self.inbox, self.small, self.learner, self.wallet = queue.Queue(), False, Learner(record=record, off=settings["methods_off"], picks=settings["numbers_count"]), Wallet(settings)
         self.opened, self.picture_now = time.monotonic(), None   # picture_now = the last picture of the whole screen
-        self.simulated = 10                    # how many spins the simulator plays
+        self.simulated = 5                     # how many spins the simulator plays
         self.options = None                    # the settings window, while it is open
         use(settings["language"])
         self.fixed = []                        # (label, its English text): texts that only change with the language
         self.root = root = tk.Tk()
-        root.title(TITLE)
+        root.title(f"{TITLE} {EDITION}")
         root.configure(bg=self.BG)
         root.overrideredirect(True)            # no Windows title bar
         root.attributes("-topmost", True)
@@ -109,6 +110,8 @@ class Window:
         self.guide.attributes("-topmost", True)
         self.guide.attributes("-alpha", settings["opacity"] / 100)
 
+        self.marks = Overlay(self)             # the marks on the game's table
+
         self.place()
         self.show(self.message)
         self.stay_on_top()
@@ -154,12 +157,14 @@ class Window:
 
     def place(self):
         """Fixed size and place: only the top strip while minimized, the full window otherwise."""
-        h = self.BAR if self.small else HEIGHT
-        w = 230 if self.small else WIDTH
+        w, h = self.size()
         x, y = self.corner(w, h)
         self.root.geometry(f"{w}x{h}+{x}+{y}")
         x, y = self.beside(GUIDE_WIDTH, GUIDE_HEIGHT)
         self.guide.geometry(f"{GUIDE_WIDTH}x{GUIDE_HEIGHT}+{x}+{y}")
+
+    def size(self):
+        return (230, self.BAR) if self.small else (WIDTH, HEIGHT)
 
     def corner(self, w, h):
         """Where a window of this size goes, in the corner chosen in the settings."""
@@ -183,6 +188,9 @@ class Window:
         for window in (self.root, self.guide, self.menu, self.options and self.options.window):
             if window:
                 window.attributes("-alpha", 1 if self.options and window is self.options.window else self.settings["opacity"] / 100)
+        self.learner.pick_many(self.settings["numbers_count"])
+        self.learner.turn_off(self.settings["methods_off"])
+        self.marks.fade()
         self.close_menu()
         self.place()
         self.show_guide()
@@ -211,6 +219,8 @@ class Window:
 
     def stay_on_top(self):
         """Clicking the game can push other windows behind it, so ask again every second."""
+        self.marks.window.attributes("-topmost", True)      # first, so it stays under the other windows
+        self.marks.window.lift()
         self.root.attributes("-topmost", True)
         self.root.lift()
         self.guide.attributes("-topmost", True)
@@ -220,7 +230,23 @@ class Window:
             self.menu.lift()
         if self.options:
             self.options.lift()
+        self.hold_place()
         self.root.after(1000, self.stay_on_top)
+
+    def hold_place(self):
+        """The window can't be dragged, so if Windows shows it somewhere else, put it back."""
+        if sys.platform != "win32":
+            return
+        import ctypes
+        from ctypes import wintypes
+        user = ctypes.WinDLL("user32")
+        user.GetAncestor.restype, user.GetAncestor.argtypes = wintypes.HWND, [wintypes.HWND, wintypes.UINT]
+        user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT]
+        handle, now = user.GetAncestor(self.root.winfo_id(), 2), wintypes.RECT()     # 2 = the outer window
+        x, y = self.corner(*self.size())
+        if user.GetWindowRect(handle, ctypes.byref(now)) and (now.left, now.top) != (x, y):
+            user.SetWindowPos(handle, None, x, y, 0, 0, 0x1 | 0x4 | 0x10)            # only move: same size, same layer, no focus
 
     def toggle(self):
         self.small = not self.small
@@ -255,7 +281,7 @@ class Window:
         except OSError:                        # Windows won't delete a file that is open in Excel
             self.note.config(text=t("Can't reset: the spins file is in use"))
             return
-        self.learner, self.wallet = Learner(self.learner.choice), Wallet(self.settings)
+        self.learner, self.wallet = Learner(self.learner.choice, off=self.settings["methods_off"], picks=self.settings["numbers_count"]), Wallet(self.settings)
         self.draw_wallet()
         self.entry.delete(0, "end")
         self.info = ""
@@ -289,6 +315,7 @@ class Window:
                 if (frame is None) != blind:
                     blind = frame is None
                     self.inbox.put("Can't see the screen, trying again" if blind else "")
+                self.marks.look(frame)
                 if blind:
                     continue
                 self.picture_now = frame
@@ -346,6 +373,7 @@ class Window:
             changed = True
         if changed:
             self.draw()
+        self.marks.update()
 
     def answer(self, _=None, label=None):
         label, waiting = label or self.entry.get().strip().lower(), self.log.pending()
@@ -412,23 +440,28 @@ class Window:
         self.show_note()
         # one line per kind of bet: its name, the picks, and the real chance to win
         self.box.config(text=f" {t('Next spin')} / {t(learner.method)} ")
-        dozens = [(text, "pick" if i == learner.dozen else "off")      # all three, with the picked one lit
-                  for i, text in enumerate(("1st 1-12", "2nd 13-24", "3rd 25-36"))]
+        lit = lambda texts, picked: [(text, "pick" if i == picked else "off") for i, text in enumerate(texts)]      # all three, with the picked one lit
         text_colour = {"pick": "#ffffff", "off": "#808080"}
-        for y, name, picks, chance, size in (
-                (4, t("Sides"), [(side.upper(), side) for side in learner.sides], "49%", 14),
-                (31, t("Dozen"), dozens, "32%", 11)):
-            self.label(self.box, name, 13, fg="#bbbbbb").place(x=8, y=y + 11, anchor="w")
+        for x, y, name, picks, first, wide, size in (
+                (8, 2, t("Sides"), [(side.upper(), side) for side in learner.sides], 72, 62, 14),
+                (8, 27, t("Dozen"), lit(("1st", "2nd", "3rd"), learner.dozen), 72, 27, 12),
+                (164, 27, t("Row"), lit(("34", "35", "36"), learner.row), 208, 20, 12)):
+            self.label(self.box, name, 13, fg="#bbbbbb").place(x=x, y=y + 11, anchor="w")
             for k, (text, colour) in enumerate(picks):
-                self.chip(self.box, text, colour, 62, 22, size, fg=text_colour.get(colour, "#eeeeee")).place(
-                    x=72 + k * 67, y=y)
-            self.label(self.box, chance, 13, fg="#bbbbbb").place(x=275, y=y + 11, anchor="w")
-        # the numbers fill a line of their own, lowest first so they are easy to find on the table
+                self.chip(self.box, text, colour, wide, 22, size, fg=text_colour.get(colour, "#eeeeee")).place(
+                    x=first + k * (wide + (5 if wide > 30 else 2)), y=y)
+        for y, chance in ((13, "49%"), (38, "32%")):
+            self.label(self.box, chance, 13, fg="#bbbbbb").place(x=275, y=y, anchor="w")
+        # the numbers have one or two lines, lowest first so they are easy to find on the table
+        many = len(learner.numbers)
+        line = max(12, many) if many <= 18 else 12 if many <= 24 else 18
+        wide, size = {12: (20, 13), 15: (16, 12)}.get(line, (13, 11))
+        high = 22 if many <= 18 else 14
         for k, n in enumerate(sorted(learner.numbers)):
-            self.chip(self.box, n, colour_of(n), 20, 22, 13).place(x=8 + k * 22, y=58)
-        self.label(self.box, f"{len(learner.numbers) / 37:.0%}", 13, fg="#bbbbbb").place(x=275, y=69, anchor="w")
+            self.chip(self.box, n, colour_of(n), wide, high, size).place(x=8 + k % line * 264 / line, y=(54 if many <= 18 else 52) + k // line * 15)
+        self.label(self.box, f"{len(learner.numbers) / 37:.0%}", 13, fg="#bbbbbb").place(x=275, y=66, anchor="w")
         if learner.result():                    # which of this method's picks were right on the last spin
-            n, sides, dozen, numbers = learner.result()
+            n, sides, dozen, numbers, row = learner.result()
             hit = (n - 1) // 12 if n else None
             about = "zero" if n == 0 else ", ".join((*facts(n), DOZENS[hit]))
             line = self.tk.Frame(self.box, bg=self.BG)      # two labels, so the English part keeps its order in Arabic
@@ -436,10 +469,10 @@ class Window:
             self.label(line, t("Last spin"), 13, fg="#bbbbbb", pady=0, bd=0).pack(side="left")
             self.label(line, f"{n} ({about})", 13, pady=0, bd=0).pack(side="left", padx=(6, 0))
             checks = [(side.upper(), side in facts(n)) for side in sides]
-            checks += [(DOZENS[dozen], dozen == hit), ("NUMBER", n in numbers)]
+            checks += [(DOZENS[dozen], dozen == hit), (ROWS[row], n > 0 and (n - 1) % 3 == row), ("NUMBER", n in numbers)]
             for k, (text, right) in enumerate(checks):     # light green = right, light red = wrong
-                self.chip(self.box, text, "right" if right else "wrong", 56, 18, 12, fg="#111111").place(
-                    x=10 + k * 60, y=102)
+                self.chip(self.box, text, "right" if right else "wrong", 47, 18, 12, fg="#111111").place(
+                    x=9 + k * 50, y=102)
         else:
             self.label(self.box, t("After the next spin, you see here if it was right"), 12, fg="#999999").place(
                 x=8, y=102, anchor="w")
@@ -466,10 +499,10 @@ class Window:
         full = 296 * min(read, WARM_UP) // WARM_UP
         if full:
             self.tk.Frame(bar, bg=self.PAINT["done" if done else "pick"], width=full, height=6).place(x=0, y=0)
-        name = learner.METHODS[learner.used()] if read or learner.choice not in (None, TREND) else learner.choice or "auto"
-        text = "Method: {name}" if name in ("auto", TREND) or not learner.bets.any() else \
-            "Method: {name} {rate} (auto)" if learner.choice is None else "Method: {name} {rate} (trend)" if learner.choice == TREND else "Method: {name} {rate}"
-        text = t(text, name=t(name), rate=f"{learner.rates()[learner.used()]:.1%}")
+        name = learner.METHODS[learner.used()] if read or learner.choice is not None else "auto"
+        text = "Method: {name}" if name == "auto" or not learner.bets[learner.used()] else \
+            "Method: {name} {rate} (auto)" if learner.choice is None else "Method: {name} {rate}"
+        text = t(text, name=t(name), rate=f"{learner.right[learner.used()] / GUESSES:.0%} +{learner.points[learner.used()]}")
         button = self.label(self.progress, text + ("   \u25c0" if self.menu else "   \u25b6"), 13, fg="#ffffff",
                             bg=self.PAINT["pick"], cursor="hand2", pady=0, bd=0)
         button.place(x=10, y=16, width=296, height=24)
@@ -483,41 +516,48 @@ class Window:
         for w in self.guide.winfo_children():
             w.destroy()
         m, have, use = self.learner.used(), self.wallet.top, self.settings     # top = your chips before this round's bets
-        sides, each, dozen, numbers, on_number, zero = stakes(have or 0, use)
+        bets = self.wallet.bets()
+        sides, each, dozen, numbers, on_number, zero, row = bets
+        many = use["numbers_count"]
         which = self.learner.sides[0] if self.learner.sides else t("a side")
-        side, on_dozen, on_numbers = use["side_share"], use["dozen_share"], use["numbers_share"]
+        side, on_dozen, on_row, on_numbers = (use[k] for k in ("side_share", "dozen_share", "row_share", "numbers_share"))
+        whole = f"{use['sides'] * side + on_dozen + on_row + on_numbers + use['zero_share']}%"
         if have is None:
             amounts = [(t("{n} on each", n=f"{side}%") if use["sides"] > 1 else t("{n} on {side}", n=f"{side}%", side=which)) if use["sides"] else t("skip"),
-                       f"{on_dozen}%" if on_dozen else t("skip"), t("{n} in total", n=f"{on_numbers}%") if on_numbers else t("skip"),
-                       f"{use['zero_share']}%" if use["zero_share"] else t("skip"), f"{use['sides'] * side + on_dozen + on_numbers + use['zero_share']}%"]
+                       f"{on_dozen}%" if on_dozen else t("skip"), f"{on_row}%" if on_row else t("skip"), t("{n} in total", n=f"{on_numbers}%") if on_numbers else t("skip"),
+                       f"{use['zero_share']}%" if use["zero_share"] else t("skip"), whole]
         else:
             amounts = [t("skip") if not sides else t("{n} on {side}", n=f"{each}k", side=which) if sides == 1 else
                        t("{n} on each", n=amount(each)) if sides == 3 else t("{n} on {side}", n=f"{each}k", side=sides),
-                       f"{dozen}k" if dozen else t("skip"),
-                       t("{n} on all {count}" if numbers == PICKS else "{n} on any {count}", n=amount(on_number), count=numbers) if numbers else t("skip"),
-                       f"{zero}k" if zero else t("skip"), f"{sides * each + dozen + numbers * on_number + zero}k"]
+                       f"{dozen}k" if dozen else t("skip"), f"{row}k" if row else t("skip"),
+                       t("{n} on all {count}" if numbers == many else "{n} on any {count}", n=amount(on_number), count=numbers) if numbers else t("skip"),
+                       f"{zero}k" if zero else t("skip"), f"{total(bets)}k"]
         minutes, every = (time.monotonic() - self.opened) / 60, use["break_after"]
         advice, limits, colour = self.wallet.advice(), self.wallet.limits(), "#eeeeee"
         if advice == "stop":
-            amounts = ["-"] * 5                 # no more bets to recommend
-            rule, colour = (t("No chips left") if have == 0 else t("You lost {p}", p=f"{use['loss_limit']}%"), t("STOP for today")), "#ff8a80"
+            amounts = ["-"] * 6                 # no more bets to recommend
+            rule = t("No chips left") if have == 0 else t("You lost {p}", p=f"{use['loss_limit']}%"), t("STOP for today") if use["loss_limit"] else ""
+            colour = "#ff8a80"
         elif advice == "goal":
             rule, colour = (t("You won {p}", p=f"{use['win_goal']}%"), t("GOAL: time to leave")), "#81c784"
         elif every and minutes >= every and minutes % every < 5:      # shown for 5 minutes each time
             rule, colour = (t("Open for {n} minutes", n=f"{minutes:.0f}"), t("Take a short break")), "#90caf9"
-        elif limits:
-            rule = t("Same bet every spin"), t("Stop at {low}, goal {high}", low=amount(limits[0]), high=amount(limits[1]))
         else:
-            rule = t("Same bet every spin"), t("Never more after a loss")
+            step = self.wallet.level() + 1
+            rule = (t("Paroli: bet {n} of 3", n=step), t("Double after a win")) if use["bet_style"] == "paroli" else \
+                (t("D'Alembert: first bet x {n}", n=step), t("Loss: 1 more, win: 1 less")) if use["bet_style"] == "dalembert" else \
+                (t("Same bet every spin"), t("Never more after a loss"))
+            if limits and use["loss_limit"] and use["win_goal"]:
+                rule = rule[0], t("Stop at {low}, goal {high}", low=amount(limits[0]), high=amount(limits[1]))
         columns = ((192, t(self.learner.METHODS[m]), t(self.learner.ABOUT[m])), (90, t("Sides"), amounts[0]),
-                   (72, t("Dozen"), amounts[1]), (92, t("Numbers"), amounts[2]), (44, "0", amounts[3]),
-                   (58, t("Total"), amounts[4]), (146, *rule))
+                   (72, t("Dozen"), amounts[1]), (52, t("Row"), amounts[2]), (92, t("Numbers"), amounts[3]), (44, "0", amounts[4]),
+                   (58, t("Total"), amounts[5]), (146, *rule))
         self.tk.Frame(self.guide, bg=self.BG).place(x=1, y=1, width=GUIDE_WIDTH - 2, height=GUIDE_HEIGHT - 2)
         x = 9
         for i, (width, top, bottom) in enumerate(columns):
-            money = 0 < i < 6
+            money = 0 < i < 7
             self.label(self.guide, top, 11, fg="#ffb74d" if i == 0 else "#81c784" if top == "0" else "#999999", pady=0, bd=0).place(x=x, y=3, height=16)
-            self.label(self.guide, bottom, 13 if money else 11, fg=colour if i == 6 else "#eeeeee", pady=0, bd=0).place(x=x, y=19, height=17)
+            self.label(self.guide, bottom, 13 if money else 11, fg=colour if i == 7 else "#eeeeee", pady=0, bd=0).place(x=x, y=19, height=17)
             x += width
 
     def toggle_menu(self):
@@ -527,10 +567,12 @@ class Window:
             self.menu = self.tk.Toplevel(self.root, bg="#777777")
             self.menu.overrideredirect(True)
             self.menu.attributes("-topmost", True)
-            x, y = self.beside(MENU_WIDTH, MENU_HEIGHT)
+            rows = 1 + len(self.learner.METHODS) - len(self.learner.off)          # auto too
+            tall = (rows + 1) // 2 * MENU_ROW + 2
+            x, y = self.beside(MENU_WIDTH, tall)
             # at the bottom it ends above the row of chips, so that can still be read. At the top it is under the guide
-            y = y + GUIDE_HEIGHT + 2 if y == LEFT else self.root.winfo_screenheight() * EYE[1] // 1080 - 6 - MENU_HEIGHT
-            self.menu.geometry(f"{MENU_WIDTH}x{MENU_HEIGHT}+{x}+{y}")
+            y = y + GUIDE_HEIGHT + 2 if y == LEFT else self.root.winfo_screenheight() * EYE[1] // 1080 - 6 - tall
+            self.menu.geometry(f"{MENU_WIDTH}x{tall}+{x}+{y}")
         self.draw_progress()
 
     def close_menu(self):
@@ -539,33 +581,29 @@ class Window:
             self.menu = None
 
     def draw_menu(self):
-        """Auto and trend first, then the methods, the one that was right most often first."""
+        """Auto first, then top average and the other methods, the one with the most points first. Orange = in the vote now."""
         for w in self.menu.winfo_children():
             w.destroy()
         learner = self.learner
-        rates, started = learner.rates(), learner.bets.any()
-        rows = [(None, t("auto: the highest"), ""), (TREND, t("trend: climbing"), "")]
-        climbs, margin = learner.climbs(), learner.margin()
-        rows += [(int(m), t(learner.METHODS[m]), f"{rates[m]:.1%}" if started else "-")
-                 for m in np.argsort(-rates, kind="stable")]
+        rows, order = [(None, t("auto: the highest"), "")], np.lexsort((-learner.rates(), -learner.points)).tolist()
+        order.sort(key=lambda m: m != learner.TOP)          # top average right under auto
+        voters = learner.voters if learner.used() == learner.TOP else []
+        rows += [(int(m), t(learner.METHODS[m]), f"{learner.right[m] / GUESSES:.0%}" if learner.bets[m] else "-")
+                 for m in order if m not in learner.off]
         half = (len(rows) + 1) // 2
-        height, width = (MENU_HEIGHT - 2) // half, (MENU_WIDTH - 2) // 2
-        self.tk.Frame(self.menu, bg=self.BG).place(x=1, y=1, width=MENU_WIDTH - 2, height=MENU_HEIGHT - 2)
+        height, width = MENU_ROW, (MENU_WIDTH - 2) // 2
+        self.tk.Frame(self.menu, bg=self.BG).place(x=1, y=1, width=MENU_WIDTH - 2, height=half * MENU_ROW)
         for i, (choice, name, rate) in enumerate(rows):
             colour = self.PAINT["pick"] if choice == learner.choice else self.BG
             row = self.tk.Frame(self.menu, bg=colour, cursor="hand2")
             row.place(x=1 + i // half * width, y=1 + i % half * height, width=width, height=height)
-            parts = [row, self.label(row, name, 13, bg=colour, pady=0, bd=0), self.label(row, rate, 13, bg=colour, pady=0, bd=0)]
+            parts = [row, self.label(row, name, 13, fg="#ffb74d" if choice in voters else "#eeeeee", bg=colour, pady=0, bd=0), self.label(row, rate, 13, bg=colour, pady=0, bd=0)]
             parts[1].pack(side="left", padx=(8, 0))
-            parts[2].pack(side="right", padx=(0, 8 if choice in (None, TREND) or not started else 0))
-            if started and choice not in (None, TREND):
-                parts.append(self.label(row, f"\u00b1{margin[choice] * 100:.0f}", 10, fg="#999999", bg=colour, pady=0, bd=0, width=4, anchor="w"))
-                parts[-1].pack(side="right", padx=(2, 0), before=parts[2])
-            if climbs is not None and choice not in (None, TREND):     # going up or down lately
-                move = round(climbs[choice] * 100)
-                parts.append(self.label(row, f"{move:+d}".replace("-", "\u2212") if move else "0", 12,
-                                        fg="#81c784" if move > 0 else "#ff8a80" if move else "#999999", bg=colour, pady=0, bd=0))
-                parts[-1].pack(side="right", padx=(0, 5))
+            parts[2].pack(side="right", padx=(0, 8))
+            if choice is not None and learner.bets[choice]:                     # its points, until a spin with 4 or more wrong
+                points = learner.points[choice]
+                parts.append(self.label(row, f"+{points}" if points else "0", 13, fg="#81c784" if points else "#ff8a80", bg=colour, pady=0, bd=0))
+                parts[-1].place(x=width - 50, y=height // 2, anchor="e")
             for part in parts:
                 part.bind("<Button-1>", lambda e, choice=choice: self.choose_method(choice))
 

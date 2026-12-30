@@ -6,7 +6,7 @@ import sys
 import threading
 
 from language import t, use
-from methods import recent_scores
+from methods import complete
 from settings import TITLE, load_settings
 from storage import LOG_FILE, Log, load_record, new_session, one_at_a_time
 
@@ -22,9 +22,7 @@ def main():
     except OSError:                        # starting without them would overwrite them
         raise SystemExit(t("Can't read the spins. Close this file in other programs, then try again:") + f"\n{LOG_FILE}")
     stop = threading.Event()
-    record = load_record()
-    if "recent" not in record:             # saved by an older version
-        record["recent"] = recent_scores(log.all_rows()[-100:])
+    record = complete(load_record(), log.all_rows(), settings["numbers_count"], settings["methods_off"])      # after an update there may be new methods
     Window(Reader(), log, screen_frames(stop, settings), stop, settings, record).root.mainloop()
     lock.close()
     if log.unsaved:

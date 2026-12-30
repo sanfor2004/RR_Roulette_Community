@@ -1,10 +1,12 @@
 """Every option of the app. The settings window is built from this list, and saves to settings.json."""
 import json
 import os
+import sys
 from pathlib import Path
 
 TITLE = "Sanfor RR Roulette"
-HERE = Path(__file__).resolve().parent
+EDITION = "Community"
+HERE = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent      # the exe keeps its files beside itself
 DIGITS, SPINS = HERE / "digits", HERE / "spins"
 SETTINGS_FILE, OLD_CONFIG = HERE / "settings.json", HERE / "config.json"
 
@@ -25,14 +27,20 @@ OPTIONS = {
                    percent(1, 2, 3, 5, 10, 20), 1),
     "dozen_share": ("Betting", "Chips on the dozen", "Wins 32% of the time and pays 2 to 1",
                     percent(0, 1, 2, 3, 5, 10, zero="skip"), 0),
-    "numbers_share": ("Betting", "Chips on the numbers", "Split over 12 numbers. One of them hits 32% of the time",
+    "row_share": ("Betting", "Chips on the row", "One of the three 2 to 1 boxes. Wins 32% of the time and pays 2 to 1",
+                  percent(0, 1, 2, 3, 5, 10, zero="skip"), 0),
+    "numbers_share": ("Betting", "Chips on the numbers", "Split over the numbers. The bet wins when one of them comes",
                       percent(0, 1, 2, 3, 5, 10, zero="skip"), 0),
+    "numbers_count": ("Betting", "How many numbers", "More numbers win more often, but each win is smaller",
+                      {n: str(n) for n in (6, 9, 12, 15, 18, 24, 30, 35)}, 15),
     "zero_share": ("Betting", "Chips on 0, every spin", "A fixed bet, whatever the method picks. Pays 35 to 1, hits 2.7% of the time",
                    percent(0, 1, 2, 3, 5, zero="skip"), 0),
+    "bet_style": ("Betting", "How the bet moves", "Same is best. Paroli: double after a win. D'Alembert: one more after a loss",
+                  {"same": "same bet", "share": "share of chips", "paroli": "Paroli", "dalembert": "D'Alembert"}, "same"),
     "loss_limit": ("Betting", "Stop when you lose", "The guide then says STOP and shows no more bets",
-                   percent(5, 10, 15, 20, 30, 50), 20),
+                   percent(0, 5, 10, 15, 20, 30, 50, zero="never"), 20),
     "win_goal": ("Betting", "Leave when you win", "The guide then says it's time to leave",
-                 percent(5, 10, 15, 20, 30, 50, 100), 20),
+                 percent(0, 5, 10, 15, 20, 30, 50, 100, zero="never"), 20),
     "break_after": ("Betting", "Remind me to take a break", "Tired players break their own rules",
                     {0: "never", 15: "15 min", 30: "30 min", 45: "45 min", 60: "60 min"}, 30),
     "language": ("Window", "Language", "Table labels and numbers stay in English, like in the game",
@@ -43,16 +51,22 @@ OPTIONS = {
     "opacity": ("Window", "How solid it is", "Lower lets you see the game through it",
                 percent(50, 60, 70, 75, 80, 85, 90, 95, 100), 85),
     "guide": ("Window", "Betting guide", "The strip beside the window: how much to bet and when to stop", ON_OFF, True),
+    "table": ("Window", "Mark the picks on the table", "Blue circle = one bet on 2 numbers, red circle = on 4",
+              {"off": "off", "numbers": "numbers", "between 2": "between 2", "corners of 4": "corners of 4", "2 and 4": "2 and 4"}, "2 and 4"),
+    "table_sides": ("Window", "Mark the sides on the table", "A frame around every pick. An amount means it is in your plan", ON_OFF, True),
+    "table_opacity": ("Window", "How solid the marks are", "Lower makes the lines on the table lighter",
+                      percent(30, 40, 50, 60, 70, 80, 90, 100), 100),
     "screen": ("Reading", "Screen with the game", "Only matters if you have more than one monitor",
                {1: "1", 2: "2", 3: "3", 4: "4"}, 1),
     "chips": ("Reading", "Read my chips", "Needed for exact bet sizes, the loss limit and the win goal", ON_OFF, True),
 }
 # how the app bets until you change it
-START = {"sides": 3, "dozen_share": 1, "numbers_share": 2, "zero_share": 1}
+START = {"sides": 3, "dozen_share": 1, "numbers_share": 2, "zero_share": 1, "bet_style": "share"}
 PLANS = {
-    "Play longest (recommended)": {"sides": 1, "side_share": 1, "dozen_share": 0, "numbers_share": 0},
-    "Balanced": {"sides": 3, "side_share": 1, "dozen_share": 1, "numbers_share": 2},
-    "One big bet": {"sides": 1, "side_share": 20, "dozen_share": 0, "numbers_share": 0, "loss_limit": 20, "win_goal": 20},
+    "Play longest (recommended)": {"sides": 1, "side_share": 1, "dozen_share": 0, "row_share": 0, "numbers_share": 0, "bet_style": "same"},
+    "Like a pro": {"sides": 1, "side_share": 2, "dozen_share": 0, "row_share": 0, "numbers_share": 0, "zero_share": 0, "bet_style": "same"},
+    "Balanced": {"sides": 3, "side_share": 1, "dozen_share": 1, "row_share": 0, "numbers_share": 2, "bet_style": "share"},
+    "One big bet": {"sides": 1, "side_share": 20, "dozen_share": 0, "row_share": 0, "numbers_share": 0, "loss_limit": 20, "win_goal": 20},
 }
 
 
@@ -66,6 +80,8 @@ class Settings(dict):
             value = saved.get(key)
             if any(value == choice and type(value) is type(choice) for choice in option[3]):
                 self[key] = value
+        off = saved.get("methods_off")
+        self["methods_off"] = [m for m in off if isinstance(m, str)] if isinstance(off, list) else []      # hidden from the list
         self["box"] = self.good_box(saved.get("box"))       # where the number shows. None = the normal place
 
     @staticmethod

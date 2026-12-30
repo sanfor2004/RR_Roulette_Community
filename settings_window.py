@@ -5,12 +5,12 @@ import cv2
 import numpy as np
 
 from language import amount, now, right_to_left, t
-from methods import PICKS, Learner, bias, colour_of, past_picks, replay, shares
-from money import TABLE_LIMIT, bet_results, limits, plan_check, simulate, stakes
+from methods import Learner, bias, colour_of, past_picks, replay, shares
+from money import SYSTEMS, TABLE_LIMIT, bet_results, goal_check, limits, plan_check, simulate, stakes, total
 from patterns import ENOUGH, check, level
 from settings import OPTIONS, PLANS
 
-WIDTH, HEIGHT = 620, 590
+WIDTH, HEIGHT = 620, 712
 INSIDE = WIDTH - 26     # the width of a page
 BG, BUTTON, BLUE = "#111111", "#333333", "#1565c0"
 SHOWN_SPINS = 60       # in the My spins tab, newest first
@@ -21,7 +21,7 @@ MOST_MONEY = 1_000_000 # in thousands
 REPLAY_SPINS = 500     # the statistics replay at most this many, so the window opens fast
 
 BETS = (("RED / BLACK", 18, "1 : 1", "48.6%"), ("ODD / EVEN", 18, "1 : 1", "48.6%"), ("1-18 / 19-36", 18, "1 : 1", "48.6%"),
-        ("1st 12 / 2nd 12 / 3rd 12", 12, "2 : 1", "32.4%"), ("0 ... 36", 1, "35 : 1", "2.7%"))
+        ("1st 12 / 2nd 12 / 3rd 12", 12, "2 : 1", "32.4%"), ("ROW 34 / ROW 35 / ROW 36", 12, "2 : 1", "32.4%"), ("0 ... 36", 1, "35 : 1", "2.7%"))
 RULES = (
     ("Every bet costs the same", "The 0 gives the house 2.7% of everything you bet"),
     ("Fewer chips on the table = slower loss", "Your cost is 2.7% of the total bet. Three bets cost three times as much"),
@@ -46,8 +46,8 @@ GAME = (
 
 
 class SettingsWindow:
-    TABS = ("Betting", "Window", "Reading", "My spins", "Statistics", "Patterns", "Simulator", "Win calculator", "Pro guide")
-    ROW = 5              # tabs in one row
+    TABS = ("Betting", "Methods", "Window", "Reading", "My spins", "Statistics", "Patterns", "Simulator", "Win calculator", "Goal", "Pro guide")
+    ROW = 6              # tabs in one row
 
     def __init__(self, app):
         self.app, self.tk, self.settings = app, app.tk, app.settings
@@ -55,6 +55,8 @@ class SettingsWindow:
         self.money, self.method = app.wallet.top or 100, app.learner.used()      # what the simulator starts with
         self.sheet, self.listed, self.past, self.past_key, self.results = 0, None, [], None, {}
         self.checked, self.checked_key = [], None
+        have = app.wallet.top or 1000
+        self.goal, self.chances, self.chances_key = (have, max(4700, have * 2), 10), [], None      # the Goal tab: chips, goal, first bet
         self.stake, self.number = 10, 0          # what the win calculator shows first
         self.window = self.tk.Toplevel(app.root, bg="#777777")
         self.window.overrideredirect(True)
@@ -125,8 +127,8 @@ class SettingsWindow:
                 line = self.tk.Frame(self.tabs, bg=BG)
                 line.pack(fill="x", pady=(0, 4))
             self.push(line, t(name), lambda name=name: self.open(name), BLUE if name == self.tab else BUTTON).pack(side=self.side(), padx=2)
-        {"Betting": self.betting, "Window": self.window_tab, "Reading": self.reading, "My spins": self.spins,
-         "Statistics": self.statistics, "Patterns": self.patterns, "Simulator": self.simulator, "Win calculator": self.calculator, "Pro guide": self.pro_guide}[self.tab]()
+        {"Betting": self.betting, "Methods": self.methods_tab, "Window": self.window_tab, "Reading": self.reading, "My spins": self.spins,
+         "Statistics": self.statistics, "Patterns": self.patterns, "Simulator": self.simulator, "Win calculator": self.calculator, "Goal": self.goal_tab, "Pro guide": self.pro_guide}[self.tab]()
 
     # ---------- options ----------
     def changed(self):
@@ -193,11 +195,11 @@ class SettingsWindow:
         else:
             won, lost, spins, cost = result
             low, high = limits(have, self.settings)
-            sides, each, dozen, numbers, on_number, zero = stakes(have, self.settings)
             words = "\n".join((
                 t("We tested it 4000 times: start with {have}, bet {bet} per spin", have=amount(have),
-                  bet=amount(sides * each + dozen + numbers * on_number + zero)),
-                t("{won} reached {high} and {lost} fell to {low}", won=f"{won:.0%}", high=amount(high), lost=f"{lost:.0%}", low=amount(low)),
+                  bet=amount(total(stakes(have, self.settings)))),
+                *([t("{won} reached {high} and {lost} fell to {low}", won=f"{won:.0%}", high=amount(high), lost=f"{lost:.0%}", low=amount(low))]
+                  if self.settings["win_goal"] else []),
                 t("Usual number of spins: {n}", n=2000 if spins >= 2000 else spins),
                 t("Average cost per spin, in chips: {n}", n=f"{cost * 1000:.0f}")))
         box = self.tk.LabelFrame(self.page, text=f" {t('What to expect from this plan')} ", fg="#ffb74d", bg=BG, bd=2, relief="groove",
@@ -208,6 +210,44 @@ class SettingsWindow:
     def window_tab(self):
         self.rows("Window")
         self.bottom((t("Use everything recommended"), self.recommend))
+
+    # ---------- methods ----------
+    def on(self):
+        """The methods that are turned on."""
+        return [m for m in range(len(Learner.METHODS)) if m not in self.app.learner.off]
+
+    def methods_tab(self):
+        """A switch for every method."""
+        self.line(t("Click a method to turn it on or off"), pady=(0, 2))
+        self.line(t("Only methods that are on show in the list. Auto uses the one with the most points"), 11, "#999999")
+        self.line(t("In the list: % = how many of the 6 guesses were right on the last spin"), 11, "#999999")
+        self.line(t("+ = points of its winning streak, one for every right guess. 4 or more wrong = 0"), 11, "#999999", pady=(0, 6))
+        on, rtl = self.on(), right_to_left()
+        for m, name in enumerate(Learner.METHODS):
+            row = self.tk.Frame(self.page, bg=BG, height=38, cursor="hand2")
+            row.pack(fill="x")
+            row.pack_propagate(False)
+            for y, size, words, fg in ((0, 13, t(name), "#eeeeee" if m in on else "#777777"), (19, 11, t(Learner.ABOUT[m]), "#999999" if m in on else "#666666")):
+                self.text(row, words, size, fg=fg).place(x=INSIDE if rtl else 0, y=y, anchor="ne" if rtl else "nw")
+            self.text(row, t("on") if m in on else t("off"), 13, fg="#eeeeee" if m in on else "#999999", bg=BLUE if m in on else BUTTON).place(
+                x=0 if rtl else INSIDE - 90, y=5, width=90, height=26)
+            for part in (row, *row.winfo_children()):
+                part.bind("<Button-1>", lambda e, m=m: self.switch(m))
+        self.bottom((t("Turn all on"), self.all_on))
+        self.line(t("A method that is off still keeps its score, so you can turn it on again later"), 11, "#999999", side="bottom")
+
+    def switch(self, method):
+        on = self.on()
+        if on == [method]:
+            self.note = t("One method must stay on")
+            self.draw()
+            return
+        self.settings["methods_off"] = [name for m, name in enumerate(Learner.METHODS) if (m in on) == (m == method)]
+        self.changed()
+
+    def all_on(self):
+        self.settings["methods_off"] = []
+        self.changed()
 
     # ---------- reading ----------
     def reading(self):
@@ -363,7 +403,7 @@ class SettingsWindow:
             top = ",  ".join(f"{n} x{k}" for n, k in Counter(numbers).most_common(3))
             self.text(self.page, top, 12).place(x=0, y=150)
             self.text(self.page, bias(numbers), 13, fg="#81c784").place(x=0, y=176)
-        bet_on, won = replay(rows[-REPLAY_SPINS:])
+        bet_on, won = replay(rows[-REPLAY_SPINS:], self.settings["numbers_count"], self.settings["methods_off"])
         if not bet_on:
             self.text(self.page, t("The results of every method\nshow here after a few spins"), 13, fg="#999999").place(x=270, y=0)
             return
@@ -371,8 +411,8 @@ class SettingsWindow:
         right = self.tk.Frame(self.page, bg=BG)
         right.place(x=270, y=20)
         self.app.table(right, [("", t("Sides + dozen"), t("Numbers"))] + [
-            (t(Learner.METHODS[m]), f"{won[m, 0]:+}k", f"{won[m, 1]:+}k") for m in np.argsort(-won[:, 0], kind="stable")] + [
-            (t("normal for luck"), f"{-4 * bet_on / 37:+.0f}k", f"{-PICKS * bet_on / 37:+.0f}k")], 12, 14)
+            (t(Learner.METHODS[m]), f"{won[m, 0]:+}k", f"{won[m, 1]:+}k") for m in np.argsort(-won[:, 0], kind="stable") if m in self.on()] + [
+            (t("normal for luck"), f"{-4 * bet_on / 37:+.0f}k", f"{-self.settings["numbers_count"] * bet_on / 37:+.0f}k")], 12, 14)
         self.line(t("The order changes by luck. The best method so far isn't more likely to win next"), 11, "#999999",
                   side="bottom", pady=(0, 8))
 
@@ -411,9 +451,11 @@ class SettingsWindow:
     def simulator(self):
         """What the last spins would have done to your money, with one method and the bet sizes of your plan."""
         rows, side = self.app.log.all_rows()[-HISTORY:], self.side()
-        key = [(r["id"], r["number"]) for r in rows]
+        if self.method not in self.on():         # it was turned off
+            self.method = self.app.learner.used()
+        key = self.settings["numbers_count"], tuple(self.settings["methods_off"]), [(r["id"], r["number"]) for r in rows]
         if key != self.past_key:                 # only work it out again after a new or corrected spin
-            self.past_key, self.past = key, past_picks(rows)
+            self.past_key, self.past = key, past_picks(rows, *key[:2])
         spins = self.past[-self.app.simulated:]
         line = self.tk.Frame(self.page, bg=BG)
         line.pack(fill="x")
@@ -429,7 +471,7 @@ class SettingsWindow:
             return
         note = self.note or (t("Spins with a pick so far: {n}", n=len(spins)) if len(spins) < self.app.simulated else "")
         self.line(note or t("Bet sizes come from your plan in the Betting tab"), 11, "#ffb74d" if note else "#999999", pady=(6, 6))
-        self.results = {m: simulate(spins, m, self.money, self.settings) for m in range(len(Learner.METHODS))}
+        self.results = {m: simulate(spins, m, self.money, self.settings) for m in self.on()}
         lines = self.results[self.method]
         pages = (len(lines) + ON_PAGE - 1) // ON_PAGE
         self.sheet = min(self.sheet, pages - 1)  # 0 = the page with the newest spins
@@ -440,13 +482,13 @@ class SettingsWindow:
         table.columnconfigure(1, weight=1)
         for x, words in enumerate((t("Spin"), t("Bets"), t("Bet"), t("Result"), t("Money"))):
             self.text(table, words, 12, fg="#999999").grid(row=0, column=x, sticky="w" if x < 2 else "e", padx=(0 if not x else 14, 0))
-        for y, (n, bets, total, change, money) in enumerate(lines[first:last], 1):
+        for y, (n, bets, bet, change, money) in enumerate(lines[first:last], 1):
             self.app.chip(table, n, colour_of(n), 32, 22, 13).grid(row=y, column=0, sticky="w", pady=2)
             names = self.tk.Frame(table, bg=BG)
             names.grid(row=y, column=1, sticky="w", padx=(14, 0))
             for name, right in bets:             # green = it was right
                 self.text(names, name, 11, fg="#81c784" if right else "#ff8a80").pack(side="left", padx=(0, 9))
-            for x, words, fg in ((2, f"{total}k", "#bbbbbb"), (3, self.change(change), self.tint(change)), (4, f"{money}k", "#eeeeee")):
+            for x, words, fg in ((2, f"{bet}k", "#bbbbbb"), (3, self.change(change), self.tint(change)), (4, f"{money}k", "#eeeeee")):
                 self.text(table, words, 13, fg=fg).grid(row=y, column=x, sticky="e", padx=(14, 0))
         if pages > 1:
             turn = self.tk.Frame(self.page, bg=BG)
@@ -461,10 +503,10 @@ class SettingsWindow:
         end = lines[-1][4]
         gain = end - self.money
         self.text(self.page, f"{self.money}k  \u2192  {end}k   ({self.change(gain)})", 18, fg=self.tint(gain)).pack(pady=(8, 2))
-        methods = [self.results[m][-1][4] for m in range(len(Learner.METHODS))]
+        methods = [result[-1][4] for result in self.results.values()]
         under = self.tk.Frame(self.page, bg=BG)
         under.pack()
-        for words in (t("Average of all 18 methods"), f"{sum(methods) / len(methods) - self.money:+.1f}k"):
+        for words in (t("Average of all methods: {n}", n=len(methods)), f"{sum(methods) / len(methods) - self.money:+.1f}k"):
             self.text(under, words, 12, fg="#999999").pack(side=side, padx=3)
 
     def box(self, line, words, value, width, unit="", action=None):
@@ -485,7 +527,7 @@ class SettingsWindow:
             self.listed.destroy()
             self.listed = None
             return
-        choices = range(len(Learner.METHODS))
+        choices = self.on()
         half = (len(choices) + 1) // 2
         self.listed = frame = self.tk.Frame(self.page, bg="#777777")
         frame.place(x=0 if right_to_left() else INSIDE - 400, y=30, width=400, height=half * 22 + 2)
@@ -573,6 +615,63 @@ class SettingsWindow:
             self.number = int(number)
         else:
             self.note = t("Type a number from 0 to 36")
+        self.draw()
+
+    # ---------- goal ----------
+    def goal_tab(self):
+        """How often each way to size the bets gets you from your chips to your goal."""
+        have, goal, first = self.goal
+        line = self.tk.Frame(self.page, bg=BG)
+        line.pack(fill="x")
+        self.goal_boxes = [self.box(line, words, value, width, "k", self.try_goal)
+                           for words, value, width in ((t("You have"), have, 7), (t("Your goal"), goal, 7), (t("First bet"), first, 4))]
+        self.push(line, t("Calculate"), self.try_goal, BLUE).pack(side=self.side(), padx=4)
+        self.line(self.note or t("Each one is played 4000 times, up to 1000 spins. You can type 4.7m too"), 11, "#ffb74d" if self.note else "#999999", pady=(6, 8))
+        if self.chances_key != self.goal:        # only play again after a change
+            self.chances = sorted(((name, goal_check(have, goal, first, name)) for name in SYSTEMS), key=lambda c: -c[1][0])
+            self.chances_key = self.goal
+        table = self.tk.Frame(self.page, bg=BG)
+        table.pack(fill="x")
+        rtl = right_to_left()                    # in Arabic: the names on the right, the numbers on the left
+        names, start = 3 if rtl else 0, "e" if rtl else "w"
+        table.columnconfigure(names, weight=1)
+        spots = [2, 1, 0] if rtl else [1, 2, 3]
+        for x, words in zip(spots, (t("Reaches the goal"), t("Loses everything"), t("Still playing"))):
+            self.text(table, words, 12, fg="#999999").grid(row=0, column=x, padx=8)
+        share = lambda p: "0%" if not p else "<1%" if p < .01 else f"{p:.0%}" if p < .995 or p == 1 else ">99%"
+        for y, (name, chances) in enumerate(self.chances):
+            self.text(table, t(name), 14, fg="#ffb74d").grid(row=2 * y + 1, column=names, sticky=start, pady=(8, 0))
+            self.text(table, t(SYSTEMS[name]), 11, fg="#999999").grid(row=2 * y + 2, column=names, sticky=start)
+            for x, p, fg in zip(spots, chances, ("#81c784", "#ff8a80", "#bbbbbb")):
+                self.text(table, share(p), 16, fg=fg).grid(row=2 * y + 1, column=x, rowspan=2, pady=(8, 0))
+        self.line(t("No system can beat {n} here, because of the 0", n=f"{have / goal:.0%}"), 13, "#ffb74d", pady=(16, 2))
+        for words in (t("A system changes how you win and lose, never the 2.7% the house keeps"),
+                      t("Bigger bets reach a far goal more often, but usually you lose everything"),
+                      t("Small bets make your chips last longer, but almost never reach a far goal")):
+            self.line(words, 12)
+
+    @staticmethod
+    def thousands(words):
+        """What was typed, in thousands: 1000, 1000k, 4700 or 4.7m. None when it isn't a number."""
+        words = words.strip().lower().replace(",", ".")
+        times = 1000 if words.endswith("m") else 1
+        try:
+            value = float(words.rstrip("km").strip()) * times
+        except ValueError:
+            return None
+        return round(value) if 1 <= value <= MOST_MONEY else None      # False for nan too
+
+    def try_goal(self):
+        have, goal, first = (self.thousands(b.get()) for b in self.goal_boxes)
+        self.note = ""
+        if not have:
+            self.note = t("Type how many thousands you start with")
+        elif not goal or goal <= have:
+            self.note = t("The goal must be more than you have")
+        elif not first or first > TABLE_LIMIT:
+            self.note = t("Type a bet from 1 to {n}", n=TABLE_LIMIT)
+        else:
+            self.goal = have, goal, first
         self.draw()
 
     # ---------- guide ----------

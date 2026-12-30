@@ -134,43 +134,28 @@ class Test(unittest.TestCase):
 
     def test_simulator(self):
         rows = [storage.Log.record(i, s, "t", n) for i, (s, n) in enumerate((("a", 1), ("a", 8), ("b", 7), ("b", 7), ("b", 0), ("b", 20)))]
-        spins = methods.past_picks(rows)
+        spins = methods.past_picks(rows, self.settings["numbers_count"])
         self.assertEqual([n for n, *_ in spins], [8, 7, 0, 20])          # the first spin of a session has no pick
         self.assertEqual(methods.past_picks([]), [])
         m = methods.Learner.METHODS.index("repeat last")
-        lines = money.simulate(spins[1:3], m, 1200, self.settings)      # 12k on 3 sides and the dozen, 2k on 12 numbers
-        n, bets, total, change, after, used = lines[0]
-        self.assertEqual((n, total, after, used), (7, 72, 1200 + change, m))
-        self.assertEqual(bets[:4], [("RED", True), ("ODD", True), ("1-18", True), ("1st 12", True)])
-        self.assertEqual(change, 3 * 12 + 2 * 12 + (2 * 36 * bets[4][1] - 24))
-        self.assertFalse(any(right for name, right in lines[1][1][:4]))     # 0 loses every side and the dozen
-        self.settings.update(settings.PLANS["Play longest (recommended)"])
+        lines = money.simulate(spins[1:3], m, 1200, self.settings)      # 12k on 3 sides, the dozen and 0, 1k on 15 numbers
+        n, bets, total, change, after = lines[0]
+        spots = len(spins[1][1][m][2])
+        self.assertEqual((n, total, after), (7, 5 * 12 + spots, 1200 + change))
+        self.assertEqual(bets[:5], [("RED", True), ("ODD", True), ("1-18", True), ("1st 12", True), ("0", False)])
+        self.assertEqual(change, 3 * 12 + 2 * 12 - 12 + (36 * bets[5][1] - spots))
+        self.assertEqual([right for _, right in lines[1][1][:5]], [False] * 4 + [True])      # 0 loses every side and the dozen
+        self.settings.update(settings.PLANS["Play longest (recommended)"], zero_share=0)
         self.assertEqual([line[2:5] for line in money.simulate(spins[1:3], m, 1, self.settings)], [(1, 1, 2), (1, -1, 1)])
         self.assertEqual(money.simulate(spins[2:], m, 1, self.settings)[1][2:5], (0, 0, 0))      # no money left: no bet
 
     def test_simulator_agrees_with_the_replay(self):
         rows = [storage.Log.record(i, "a", "t", int(n)) for i, n in enumerate(np.random.default_rng(6).integers(0, 37, 40))]
-        self.settings.update(sides=3, side_share=1, dozen_share=1, numbers_share=0)
+        self.settings.update(sides=3, side_share=1, dozen_share=1, numbers_share=0, zero_share=0)
         won = methods.replay(rows)[1]
         spins = methods.past_picks(rows)
-        for m in range(18):                                             # with 100-199k every bet is 1k, like in the replay
+        for m in range(len(methods.Learner.METHODS)):                                             # with 100-199k every bet is 1k, like in the replay
             self.assertEqual(money.simulate(spins, m, 150, self.settings)[-1][4] - 150, won[m, 0])
-
-    def test_simulator_auto_chooses_like_the_app(self):
-        numbers = np.random.default_rng(8).integers(0, 37, 60).tolist()
-        rows = [storage.Log.record(i, "a" if i < 25 else "b", "t", n) for i, n in enumerate(numbers)]
-        used, record = [], None
-        for part in (numbers[:25], numbers[25:]):                       # the app: opened twice, always on auto
-            app = methods.Learner(record=record)
-            for i, n in enumerate(part):
-                if i:
-                    used.append((n, app.method, app.sides))
-                app.follow(part[:i + 1])
-            record = app.new_record()
-        lines = money.simulate(methods.past_picks(rows), None, 1000, self.settings)
-        self.assertEqual([(line[0], methods.Learner.METHODS[line[5]]) for line in lines], [u[:2] for u in used])
-        self.assertEqual([[name for name, _ in line[1][:3]] for line in lines], [[s.upper() for s in u[2]] for u in used])
-        self.assertGreater(len({line[5] for line in lines}), 1)
 
     def test_luck_is_not_called_skill(self):
         false_alarms = 0
@@ -224,7 +209,7 @@ class Test(unittest.TestCase):
 
     def test_settings(self):
         s = settings.load_settings()                                    # no file: bets as before
-        self.assertEqual((s.plan(), money.stakes(1200, s)), ("Balanced", (3, 12, 12, 12, 2)))
+        self.assertEqual((s.plan(), money.stakes(1200, s)), ("Balanced", (3, 12, 12, 15, 1, 12, 0)))
         s.step("opacity", 1)
         s["box"] = [.1, .2, .3, .4]
         self.assertTrue(s.save())
@@ -247,21 +232,22 @@ class Test(unittest.TestCase):
         self.assertEqual(settings.load_settings()["box"], [.1, .2, .3, .4])
 
     def test_bets_never_go_over_the_plan(self):
-        choice = {k: list(settings.OPTIONS[k][3]) for k in ("sides", "side_share", "dozen_share", "numbers_share")}
+        choice = {k: list(settings.OPTIONS[k][3]) for k in ("sides", "side_share", "dozen_share", "numbers_share", "zero_share", "row_share")}
         for values in itertools.product(*choice.values()):
             self.settings.update(zip(choice, values))
-            sides, side, dozen, numbers = values
-            total = sides * side + dozen + numbers
+            sides, side, dozen, numbers, zero, row = values
+            total = sides * side + dozen + numbers + zero + row
             for have in (1, 7, 60, 112, 999, 50_000):
-                n, each, on_dozen, spots, on_number = money.stakes(have, self.settings)
-                bet = n * each + on_dozen + spots * on_number
+                n, each, on_dozen, spots, on_number, on_zero, on_row = money.stakes(have, self.settings)
+                bet = n * each + on_dozen + spots * on_number + on_zero + on_row
                 self.assertLessEqual(bet, max(1, have * total // 100) if total else 0, (values, have))
-                self.assertLessEqual(max(each, on_dozen, on_number), 200)
-                self.assertFalse((n and not sides) or (on_dozen and not dozen) or (spots and not numbers))
+                self.assertLessEqual(max(each, on_dozen, on_number, on_zero, on_row), 200)
+                self.assertFalse((n and not sides) or (on_dozen and not dozen) or (spots and not numbers)
+                                 or (on_zero and not zero) or (on_row and not row))
                 self.assertTrue(bet or not total, (values, have))
 
     def test_plan_check_agrees_with_the_maths(self):
-        self.settings.update(settings.PLANS["Play longest (recommended)"])
+        self.settings.update(settings.PLANS["Play longest (recommended)"], zero_share=0)
         r = 19 / 18
         won, lost, spins, cost = money.plan_check(100, self.settings)
         self.assertAlmostEqual(won, (r ** 20 - 1) / (r ** 40 - 1), delta=.03)       # the exact answer
@@ -287,34 +273,38 @@ class Test(unittest.TestCase):
         learner = methods.Learner()
         learner.follow([5])                         # nothing was picked before the first spin
         self.assertIsNone(learner.result())
-        shown = learner.sides, learner.dozen, learner.numbers
+        shown = learner.sides, learner.dozen, learner.numbers, learner.row
         learner.follow([5, 22])
         self.assertEqual(learner.result(), (22, *shown))
 
-    def test_balance_picks_the_dozen_that_came_up_least(self):
+    def test_points_add_up_until_the_streak_is_lost(self):
         learner = methods.Learner()
-        learner.learn(1)
-        learner.wins[0], learner.bets[0] = 99, 100
-        for n in (2, 3, 30, 31):
+        points = np.zeros(len(methods.Learner.METHODS), int)
+        for n in np.random.default_rng(1).integers(0, 37, 300).tolist():
+            for m, (sides, dozen, numbers, row) in enumerate(learner.options):
+                right = sum(side in methods.facts(n) for side in sides) + (n in numbers)
+                right += (n in range(dozen * 12 + 1, dozen * 12 + 13)) + (n in range(row + 1, 37, 3))
+                points[m] = points[m] + right if right >= methods.KEEP else 0       # 4 or more wrong: back to 0
             learner.learn(n)
-        self.assertEqual((learner.method, learner.dozen), ("balance", 1))
+            np.testing.assert_array_equal(learner.points, points)
+            self.assertEqual(points[learner.best], points.max())                    # auto uses the one with the most points
 
-    def test_ready_at_twenty(self):
+    def test_ready_after_the_warm_up(self):
         learner = methods.Learner()
-        learner.follow([7] * 19)
+        learner.follow([7] * (methods.WARM_UP - 1))
         self.assertFalse(learner.ready())
-        learner.follow([7] * 20)
+        learner.follow([7] * methods.WARM_UP)
         self.assertTrue(learner.ready())
 
-    def test_uses_the_method_that_was_right_most_often(self):
-        spins = np.random.default_rng(1).integers(0, 37, 300).tolist()
-        learner, wins = methods.Learner(), np.zeros(len(methods.Learner.METHODS))
-        for n in spins:
-            for m, (sides, dozen, _) in enumerate(getattr(learner, "options", [])):
-                wins[m] += sum(side in methods.facts(n) for side in sides) + (n in range(dozen * 12 + 1, dozen * 12 + 13))
+    def test_methods_that_are_off_are_never_used(self):
+        off = ("hot", "due", "cold")
+        learner = methods.Learner(off=off)
+        for n in np.random.default_rng(1).integers(0, 37, 200).tolist():
             learner.learn(n)
-            self.assertEqual(learner.wins[learner.best], wins.max())
-        np.testing.assert_allclose(learner.rates(), wins / (4 * 299))
+            self.assertNotIn(learner.method, off)
+            self.assertFalse({methods.Learner.METHODS[m] for m in learner.voters} & set(off))
+        self.assertGreater(learner.bets[0], 0)                                      # but they keep their score
+        self.assertEqual(methods.Learner(off=methods.Learner.METHODS).off, [])      # one always stays on
 
     def test_new_methods_do_what_they_say(self):
         learner = methods.Learner()
@@ -322,10 +312,11 @@ class Test(unittest.TestCase):
         option = lambda name: learner.options[learner.METHODS.index(name)]
         self.assertEqual(len(learner.options), len(learner.METHODS))
         self.assertEqual(option("repeat last")[:2], (["red", "odd", "19-36"], 2))
+        self.assertEqual(option("repeat last")[3], 2)          # 27 is in the row that ends with 36
         self.assertEqual(option("opposite last")[0], ["black", "even", "1-18"])
-        self.assertEqual(option("last digit")[2][0] % 10, 7)
-        for sides, dozen, numbers in learner.options:
-            self.assertEqual((len(sides), dozen in (0, 1, 2), len(set(numbers))), (3, True, 12))
+        self.assertEqual((option("all mid")[1], set(option("all mid")[2]) <= set(range(13, 25))), (1, True))
+        for sides, dozen, numbers, row in learner.options:
+            self.assertEqual((len(sides), dozen in (0, 1, 2), row in (0, 1, 2), len(set(numbers))), (3, True, True, 12))
         for n in range(37):                                     # every result works, zero included
             learner.learn(n)
 
@@ -347,7 +338,7 @@ class Test(unittest.TestCase):
         storage.save_record(first.new_record())
         second = methods.Learner(record=storage.load_record())
         self.assertEqual((second.spins(), second.ready()), (40, True))
-        self.assertEqual(second.rates().max(), second.rates()[second.best])     # starts from the best one
+        self.assertEqual((second.best, list(second.points)), (first.leading(), list(first.points)))     # starts from the best one
         np.testing.assert_array_equal(second.rates(), first.rates())
         second.follow(spins[40:])
         alone = methods.Learner()
@@ -376,8 +367,8 @@ class Test(unittest.TestCase):
         for m, name in enumerate(methods.Learner.METHODS):
             learner.use(m)
             self.assertEqual((learner.method, learner.sides), (name, learner.options[m][0]))
-        learner.use(2)
-        shown = learner.sides, learner.dozen, learner.numbers
+        learner.use(methods.Learner.METHODS.index("recent"))
+        shown = learner.sides, learner.dozen, learner.numbers, learner.row
         learner.follow(spins + [12])
         self.assertEqual((learner.method, learner.result()), ("recent", (12, *shown)))
         learner.follow([1, 2])                      # an old spin was corrected: the choice stays
@@ -387,14 +378,13 @@ class Test(unittest.TestCase):
 
     def test_guide_never_risks_too_much(self):
         self.assertEqual(money.stakes(0, self.settings)[0], 0)
-        self.assertEqual(money.stakes(12, self.settings), (1, 1, 0, 0, 1))                # few chips: a single 1k bet
-        self.assertEqual(money.stakes(100, self.settings), (3, 1, 1, 2, 1))
-        self.assertEqual(money.stakes(1200, self.settings), (3, 12, 12, 12, 2))
-        self.assertEqual(money.stakes(1_000_000, self.settings), (3, 200, 200, 12, 200))   # never over the table limit
+        self.assertEqual(money.stakes(12, self.settings), (1, 1, 0, 0, 1, 0, 0))          # few chips: a single 1k bet
+        self.assertEqual(money.stakes(100, self.settings), (3, 1, 1, 2, 1, 1, 0))
+        self.assertEqual(money.stakes(1200, self.settings), (3, 12, 12, 15, 1, 12, 0))
+        self.assertEqual(money.stakes(1_000_000, self.settings), (3, 200, 200, 15, 200, 200, 0))   # never over the table limit
         for have in range(1, 5000):
-            sides, each, dozen, numbers, on_number = money.stakes(have, self.settings)
-            total = sides * each + dozen + numbers * on_number
-            self.assertTrue(1 <= total <= max(1, have * .06), (have, total))
+            total = money.total(money.stakes(have, self.settings))
+            self.assertTrue(1 <= total <= max(1, have * .07), (have, total))
 
     def test_every_method_is_explained(self):
         self.assertEqual(len(methods.Learner.ABOUT), len(methods.Learner.METHODS))

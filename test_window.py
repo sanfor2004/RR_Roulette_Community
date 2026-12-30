@@ -90,12 +90,12 @@ class Test(unittest.TestCase):
                 if tab == "My spins":
                     app.options.select(1)
                 if tab == "Simulator":
-                    for m in range(18):
+                    for m in range(len(Learner.METHODS)):
                         app.options.choose(m)
                         app.root.update()
                         fits(app.options.chooser, app.options.chooser.winfo_width(), "chooser")
                         self.assertLessEqual(app.options.chooser.master.winfo_reqwidth(), app.options.page.winfo_width(), (code, m))
-                    app.options.choose(None)
+                    app.options.choose(0)
                     app.options.toggle_list()
                     app.root.update()
                     for row in app.options.listed.winfo_children():
@@ -160,14 +160,14 @@ class Test(unittest.TestCase):
         self.app.draw()
         self.open("Simulator")
         o = self.app.options
-        self.assertIsNone(o.method)                                 # like the app: on auto
+        self.assertEqual(o.method, self.app.learner.used())         # the method the app uses now
 
         def calculate(money, count):
             for box, words in ((o.money_box, money), (o.count_box, count)):
                 box.delete(0, "end")
                 box.insert(0, words)
             self.click(self.find("Calculate"))
-            return o.money, self.app.simulated, len(o.results[None]), bool(o.note)
+            return o.money, self.app.simulated, len(o.results[o.method]), bool(o.note)
 
         self.assertEqual(calculate("250", "25"), (250, 25, 25, False))
         self.assertEqual(calculate("90k", "500"), (90, 500, 32, False))     # only 32 spins have a pick
@@ -184,9 +184,6 @@ class Test(unittest.TestCase):
         self.click(self.find("cold", o.listed))
         self.assertEqual((Learner.METHODS[o.method], o.listed), ("cold", None))
         self.assertTrue(self.find("16 - 25"))
-        self.click(o.chooser)
-        self.click(self.find("auto", o.listed))
-        self.assertIsNone(o.method)
         self.assertIsNone(self.app.learner.choice)                  # the simulator never changes what the app uses
 
     def test_simulator_without_spins(self):

@@ -1,0 +1,51 @@
+# Runs the tests and builds the Windows app. A version tag (v1.0.0) also makes a release with the zip.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python test_rr_roulette.py
+      - run: python test_language.py
+      - name: Build the exe
+        run: |
+          pyinstaller --noconfirm --windowed --name "Sanfor RR Roulette" rr_roulette.py
+          Copy-Item digits, languages, docs/guide.md, LICENSE -Destination "dist/Sanfor RR Roulette" -Recurse
+          Compress-Archive -Path "dist/Sanfor RR Roulette" -DestinationPath Sanfor-RR-Roulette-Community-Windows.zip
+      - name: Check that it starts and stays open
+        run: |
+          $app = Start-Process "dist/Sanfor RR Roulette/Sanfor RR Roulette.exe" -PassThru
+          Start-Sleep -Seconds 15
+          python -c "import mss; mss.mss().shot(output='started.png')"
+          if ($app.HasExited) { throw "The app closed by itself" }
+          Stop-Process -Id $app.Id -Force
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-app
+          path: |
+            Sanfor-RR-Roulette-Community-Windows.zip
+            started.png
+      - name: Make the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME Sanfor-RR-Roulette-Community-Windows.zip --title "Sanfor RR Roulette Community $env:GITHUB_REF_NAME" --generate-notes
