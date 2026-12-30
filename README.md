@@ -1,6 +1,4 @@
-![Sanfor RR Roulette: the app window over the game's table](docs/images/cover.png)
-
-<img src="docs/images/logo.png" alt="The logo: a roulette wheel with the ball in the top pocket" width="96">
+![Sanfor RR Roulette Community: the logo, and the app window over the game's table](assets/banner.png)
 
 # Sanfor RR Roulette Community
 
@@ -41,7 +39,7 @@ Or double-click `start.bat`. Reading your chips and drawing on the table need a 
 
 ## What it does
 
-![Picks marked on the game's table](docs/images/table.jpg)
+![Picks marked on the game's table](assets/table.jpg)
 
 - Reads the winning number and your chips from the screen
 - Marks the picks on the game's own table, in a window that clicks go through
@@ -96,13 +94,8 @@ They use a temporary folder, never your real spins. `test_window.py` also checks
 
 ## Build the exe
 
-```powershell
-python -m pip install -r requirements.txt pyinstaller
-pyinstaller --noconfirm --windowed --icon icon.ico --distpath output/0.1 --name "Sanfor RR Roulette" rr_roulette.py
-Copy-Item digits, languages, icon.ico -Destination "output/0.1/Sanfor RR Roulette" -Recurse
-```
-
-Each version has its own folder in `output/`, which git ignores. The version number is `VERSION` in `settings.py`.
+Double-click `build.bat`. It makes the app and its zip in `output/<version>`, for example `output/0.1`, and opens that folder.
+Git ignores `output/`. The version number is `VERSION` in `settings.py`.
 
 GitHub does the same for every version tag, like `v0.1`: it runs the tests, builds the exe and adds the zip to a new release.
 

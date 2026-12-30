@@ -45,7 +45,7 @@ class Window:
         self.root = root = tk.Tk()
         root.title(f"{TITLE} {EDITION} {VERSION}")
         if sys.platform == "win32":
-            root.iconbitmap(default=str(HERE / "icon.ico"))      # for every window of the app
+            root.iconbitmap(default=str(HERE / "assets" / "icon.ico"))      # for every window of the app
         root.configure(bg=self.BG)
         root.overrideredirect(True)            # no Windows title bar
         root.attributes("-topmost", True)

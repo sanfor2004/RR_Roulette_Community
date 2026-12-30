@@ -31,9 +31,8 @@ jobs:
           $version = python -c "import settings; print(settings.VERSION)"
           if ($env:GITHUB_REF -like "refs/tags/v*" -and $env:GITHUB_REF_NAME -ne "v$version") { throw "The tag and VERSION in settings.py are different" }
           $out = "output/$version"
-          pyinstaller --noconfirm --windowed --icon icon.ico --distpath $out --name "Sanfor RR Roulette" rr_roulette.py
-          Copy-Item digits, languages, icon.ico, docs/guide.md, LICENSE -Destination "$out/Sanfor RR Roulette" -Recurse
-          Compress-Archive -Path "$out/Sanfor RR Roulette" -DestinationPath "$out/Sanfor-RR-Roulette-Community-$version-Windows.zip"
+          .\build.bat nopause
+          if ($LASTEXITCODE) { throw "build.bat failed" }
           "OUT=$out" >> $env:GITHUB_ENV
       - name: Check that it starts and stays open
         run: |
