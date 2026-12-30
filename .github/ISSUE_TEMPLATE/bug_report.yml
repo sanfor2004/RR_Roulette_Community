@@ -1,0 +1,39 @@
+name: Something doesn't work
+description: The app closes, reads a wrong number, or does something strange
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Say what you did, what you expected, and what the app did. You can drop a picture here. Hide your player name if you want.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of the app
+      placeholder: "0.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: How do you open it?
+      options:
+        - The exe from Releases
+        - The Python code (start.bat)
+    validations:
+      required: true
+  - type: input
+    id: screen
+    attributes:
+      label: Screen size and Windows version
+      placeholder: 1920x1080, Windows 11
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before you send it
+      options:
+        - label: I searched the open issues, and this one isn't there
+          required: true
