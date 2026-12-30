@@ -81,27 +81,16 @@ Your spins and settings stay on your PC, in `spins/` and `settings.json`. Git ig
 - **Fix a translation:** edit the right side in `languages/<code>.json`. Keep the parts in `{braces}`.
 - **Add a language:** copy one of those files, and add its code to `LANGUAGES` in `settings.py`.
 
-## Tests
-
-```powershell
-python test_rr_roulette.py    # reading, methods, money, saving
-python test_language.py       # every text has a translation
-python test_table.py          # the marks on the table
-python test_window.py         # opens the real window for a moment
-```
-
-They use a temporary folder, never your real spins. `test_window.py` also checks that every text fits, so run it on Windows.
-
 ## Build the exe
 
 Double-click `build.bat`. It makes the app and its zip in `output/<version>`, for example `output/0.1`, and opens that folder.
 Git ignores `output/`. The version number is `VERSION` in `settings.py`.
 
-GitHub does the same for every version tag, like `v0.1`: it runs the tests, builds the exe and adds the zip to a new release.
+GitHub does the same for every version tag, like `v0.1`: it builds the exe, checks that it starts and adds the zip to a new release.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please run the tests first, and add one for anything new.
+Issues and pull requests are welcome. Please try the app with your change before you send it.
 Changes that click, type, or read the game's memory won't be accepted.
 
 ## License
