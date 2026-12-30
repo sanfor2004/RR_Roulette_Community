@@ -11,7 +11,7 @@ import numpy as np
 from language import amount, t, use
 from methods import BIAS_SPINS, DOZENS, GUESSES, ROWS, WARM_UP, Learner, bias, colour_of, facts, shares
 from money import Wallet, total
-from settings import EDITION, TITLE
+from settings import EDITION, HERE, TITLE, VERSION
 from settings_window import SettingsWindow
 from storage import delete_record, save_record
 from table import Overlay
@@ -43,7 +43,9 @@ class Window:
         use(settings["language"])
         self.fixed = []                        # (label, its English text): texts that only change with the language
         self.root = root = tk.Tk()
-        root.title(f"{TITLE} {EDITION}")
+        root.title(f"{TITLE} {EDITION} {VERSION}")
+        if sys.platform == "win32":
+            root.iconbitmap(default=str(HERE / "icon.ico"))      # for every window of the app
         root.configure(bg=self.BG)
         root.overrideredirect(True)            # no Windows title bar
         root.attributes("-topmost", True)

@@ -6,6 +6,7 @@ from pathlib import Path
 
 TITLE = "Sanfor RR Roulette"
 EDITION = "Community"
+VERSION = "0.1"      # the build and the output folder use it too
 HERE = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent      # the exe keeps its files beside itself
 DIGITS, SPINS = HERE / "digits", HERE / "spins"
 SETTINGS_FILE, OLD_CONFIG = HERE / "settings.json", HERE / "config.json"

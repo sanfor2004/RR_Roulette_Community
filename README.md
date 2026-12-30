@@ -1,5 +1,7 @@
 ![Sanfor RR Roulette: the app window over the game's table](docs/images/cover.png)
 
+<img src="docs/images/logo.png" alt="The logo: a roulette wheel with the ball in the top pocket" width="96">
+
 # Sanfor RR Roulette Community
 
 A Windows desktop app that reads the roulette table in the game ROB RUN from the screen, logs every spin and shows the real odds of each bet.
@@ -96,11 +98,13 @@ They use a temporary folder, never your real spins. `test_window.py` also checks
 
 ```powershell
 python -m pip install -r requirements.txt pyinstaller
-pyinstaller --noconfirm --windowed --name "Sanfor RR Roulette" rr_roulette.py
-Copy-Item digits, languages -Destination "dist/Sanfor RR Roulette" -Recurse
+pyinstaller --noconfirm --windowed --icon icon.ico --distpath output/0.1 --name "Sanfor RR Roulette" rr_roulette.py
+Copy-Item digits, languages, icon.ico -Destination "output/0.1/Sanfor RR Roulette" -Recurse
 ```
 
-GitHub does the same for every version tag, like `v1.0.0`: it runs the tests, builds the exe and adds the zip to a new release.
+Each version has its own folder in `output/`, which git ignores. The version number is `VERSION` in `settings.py`.
+
+GitHub does the same for every version tag, like `v0.1`: it runs the tests, builds the exe and adds the zip to a new release.
 
 ## Contributing
 

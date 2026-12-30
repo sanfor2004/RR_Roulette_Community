@@ -5,5 +5,6 @@ config.json
 settings.json
 build/
 dist/
+output/
 *.spec
 Claude outputs/

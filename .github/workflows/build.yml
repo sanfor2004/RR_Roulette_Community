@@ -1,4 +1,4 @@
-# Runs the tests and builds the Windows app. A version tag (v1.0.0) also makes a release with the zip.
+# Runs the tests and builds the Windows app. A version tag (v0.1) also makes a release with the zip.
 name: Build
 
 on:
@@ -28,12 +28,16 @@ jobs:
       - run: python test_language.py
       - name: Build the exe
         run: |
-          pyinstaller --noconfirm --windowed --name "Sanfor RR Roulette" rr_roulette.py
-          Copy-Item digits, languages, docs/guide.md, LICENSE -Destination "dist/Sanfor RR Roulette" -Recurse
-          Compress-Archive -Path "dist/Sanfor RR Roulette" -DestinationPath Sanfor-RR-Roulette-Community-Windows.zip
+          $version = python -c "import settings; print(settings.VERSION)"
+          if ($env:GITHUB_REF -like "refs/tags/v*" -and $env:GITHUB_REF_NAME -ne "v$version") { throw "The tag and VERSION in settings.py are different" }
+          $out = "output/$version"
+          pyinstaller --noconfirm --windowed --icon icon.ico --distpath $out --name "Sanfor RR Roulette" rr_roulette.py
+          Copy-Item digits, languages, icon.ico, docs/guide.md, LICENSE -Destination "$out/Sanfor RR Roulette" -Recurse
+          Compress-Archive -Path "$out/Sanfor RR Roulette" -DestinationPath "$out/Sanfor-RR-Roulette-Community-$version-Windows.zip"
+          "OUT=$out" >> $env:GITHUB_ENV
       - name: Check that it starts and stays open
         run: |
-          $app = Start-Process "dist/Sanfor RR Roulette/Sanfor RR Roulette.exe" -PassThru
+          $app = Start-Process "$env:OUT/Sanfor RR Roulette/Sanfor RR Roulette.exe" -PassThru
           Start-Sleep -Seconds 15
           python -c "import mss; mss.mss().shot(output='started.png')"
           if ($app.HasExited) { throw "The app closed by itself" }
@@ -42,10 +46,10 @@ jobs:
         with:
           name: windows-app
           path: |
-            Sanfor-RR-Roulette-Community-Windows.zip
+            ${{ env.OUT }}/*.zip
             started.png
       - name: Make the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME Sanfor-RR-Roulette-Community-Windows.zip --title "Sanfor RR Roulette Community $env:GITHUB_REF_NAME" --generate-notes
+        run: gh release create $env:GITHUB_REF_NAME (Get-Item "$env:OUT/*.zip") --title "Sanfor RR Roulette Community $env:GITHUB_REF_NAME" --generate-notes
